@@ -1,76 +1,113 @@
 name: AKD Recovery Build
-on: workflow_dispatch: inputs: SYNC_URL: description: 'SYNC_URL' required: true default: 'https://gitlab.com/OrangeFox/sync.git' MANIFEST_BRANCH: description: 'MANIFEST_BRANCH' required: true default: '12.1' DEVICE_PATH: description: 'DEVICE_PATH' required: true default: 'device/xiaomi/viva' DEVICE_NAME: description: 'DEVICE_NAME' required: true default: 'viva' MAKEFILE_NAME: description: 'MAKEFILE_NAME' required: true default: 'twrp_viva' BUILD_TARGET: description: 'BUILD_TARGET' required: true default: 'boot'
-jobs: build: if: github.event.repository.owner.id == github.event.sender.id runs-on: ubuntu-22.04 permissions: contents: write steps: - name: Check Out uses: actions/checkout@v4
-  - name: Cleanup
-    uses: rokibhasansagar/slimhub_actions@main
 
-  - name: Initialize workspace
-    id: pwd
-    run: |
-      mkdir -p workspace
-      cd workspace
-      echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
+on:
+  workflow_dispatch:
+    inputs:
+      SYNC_URL:
+        description: 'SYNC_URL'
+        required: true
+        default: 'https://gitlab.com/OrangeFox/sync.git'
+      MANIFEST_BRANCH:
+        description: 'MANIFEST_BRANCH'
+        required: true
+        default: '12.1'
+      DEVICE_PATH:
+        description: 'DEVICE_PATH'
+        required: true
+        default: 'device/xiaomi/viva'
+      DEVICE_NAME:
+        description: 'DEVICE_NAME'
+        required: true
+        default: 'viva'
+      MAKEFILE_NAME:
+        description: 'MAKEFILE_NAME'
+        required: true
+        default: 'twrp_viva'
+      BUILD_TARGET:
+        description: 'BUILD_TARGET'
+        required: true
+        default: 'boot'
 
-  - name: Prepare the build environment
-    working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-    run: |
-      sudo apt install git aria2 -y
-      git clone https://gitlab.com/OrangeFox/misc/scripts
-      cd scripts
-      sudo bash setup/android_build_env.sh
-      sed -i 's/cd -/cd ../g' setup/install_android_sdk.sh
-      sudo bash setup/install_android_sdk.sh
+jobs:
+  build:
+    if: github.event.repository.owner.id == github.event.sender.id
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check Out
+        uses: actions/checkout@v4
 
-  - name: Sync OrangeFox sources and minimal manifest
-    working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-    run: |
-      git clone ${{ github.event.inputs.SYNC_URL }}
-      cd sync
-      ./orangefox_sync.sh --branch ${{ github.event.inputs.MANIFEST_BRANCH }} --path ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
+      - name: Cleanup
+        uses: rokibhasansagar/slimhub_actions@main
 
-  - name: Copy local device tree
-    run: |
-      mkdir -p ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/${{ github.event.inputs.DEVICE_PATH }}
-      cp -r ${{ github.workspace }}/${{ github.event.inputs.DEVICE_PATH }}/* ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/${{ github.event.inputs.DEVICE_PATH }}/
+      - name: Initialize workspace
+        id: pwd
+        run: |
+          mkdir -p workspace
+          cd workspace
+          echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
 
-  - name: Inject AKD Recovery patches
-    run: |
-      FOX="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
-      cp ${{ github.workspace }}/undo.sh "$FOX/device/xiaomi/viva/recovery/root/system/bin/akd_undo.sh"
-      chmod +x "$FOX/device/xiaomi/viva/recovery/root/system/bin/akd_undo.sh"
-      find "$FOX/bootable/recovery/gui" -type f -name "*.xml" -exec sed -i 's/OrangeFox Recovery/AKD Recovery Project/g' {} +
+      - name: Prepare the build environment
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          sudo apt install git aria2 -y
+          git clone https://gitlab.com/OrangeFox/misc/scripts
+          cd scripts
+          sudo bash setup/android_build_env.sh
+          sed -i 's/cd -/cd ../g' setup/install_android_sdk.sh
+          sudo bash setup/install_android_sdk.sh
 
-  - name: Set Swap Space
-    uses: pierotofy/set-swap-space@master
-    with:
-      swap-size-gb: 12
+      - name: Sync OrangeFox sources and minimal manifest
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          git clone ${{ github.event.inputs.SYNC_URL }}
+          cd sync
+          ./orangefox_sync.sh --branch ${{ github.event.inputs.MANIFEST_BRANCH }} --path ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
 
-  - name: Building recovery
-    working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-    continue-on-error: true
-    run: |
-      cd fox_${{ github.event.inputs.MANIFEST_BRANCH }}
-      set +e
-      source build/envsetup.sh
-      export ALLOW_MISSING_DEPENDENCIES=true
-      set -e
-      lunch ${{ github.event.inputs.MAKEFILE_NAME }}-eng && make clean && mka adbd ${{ github.event.inputs.BUILD_TARGET }}image -j$(nproc --all)
+      - name: Copy local device tree
+        run: |
+          mkdir -p ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/${{ github.event.inputs.DEVICE_PATH }}
+          cp -r ${{ github.workspace }}/${{ github.event.inputs.DEVICE_PATH }}/* ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/${{ github.event.inputs.DEVICE_PATH }}/
 
-  - name: Check output
-    run: |
-      ls -al ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/
+      - name: Inject AKD Recovery patches
+        run: |
+          FOX="${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}"
+          cp ${{ github.workspace }}/undo.sh "$FOX/device/xiaomi/viva/recovery/root/system/bin/akd_undo.sh"
+          chmod +x "$FOX/device/xiaomi/viva/recovery/root/system/bin/akd_undo.sh"
+          find "$FOX/bootable/recovery/gui" -type f -name "*.xml" -exec sed -i 's/OrangeFox Recovery/AKD Recovery Project/g' {} +
 
-  - name: Upload to Release
-    uses: softprops/action-gh-release@v2
-    with:
-      files: |
-        ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/*.img
-        ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/*.zip
-      name: ${{ github.event.inputs.DEVICE_NAME }}-${{ github.run_id }}
-      tag_name: ${{ github.run_id }}
-      body: |
-        Manifest: ${{ github.event.inputs.MANIFEST_BRANCH }}
-        Device: ${{ github.event.inputs.DEVICE_NAME }}
-        Target: ${{ github.event.inputs.BUILD_TARGET }}
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set Swap Space
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 12
+
+      - name: Building recovery
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        continue-on-error: true
+        run: |
+          cd fox_${{ github.event.inputs.MANIFEST_BRANCH }}
+          set +e
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          set -e
+          lunch ${{ github.event.inputs.MAKEFILE_NAME }}-eng && make clean && mka adbd ${{ github.event.inputs.BUILD_TARGET }}image -j$(nproc --all)
+
+      - name: Check output
+        run: |
+          ls -al ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/*.img
+            ${{ steps.pwd.outputs.workspace-folder }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/*.zip
+          name: ${{ github.event.inputs.DEVICE_NAME }}-${{ github.run_id }}
+          tag_name: ${{ github.run_id }}
+          body: |
+            Manifest: ${{ github.event.inputs.MANIFEST_BRANCH }}
+            Device: ${{ github.event.inputs.DEVICE_NAME }}
+            Target: ${{ github.event.inputs.BUILD_TARGET }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
