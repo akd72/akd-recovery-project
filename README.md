@@ -136,3 +136,4 @@ Pull requests for device trees, bug fixes, UI tweaks, and new mini-games are alw
 ## License
 
 This project is open-source and distributed under the **GNU General Public License v2.0 (GPL-2.0)** to stay compatible with upstream Android recovery projects and the Linux kernel. All mini-game implementations and custom shell scripts are written from scratch.
+Fact: I vibecoded all off this with Gemini Helium so if something wrong happens to your device. Im not responsible for it.
