@@ -1,0 +1,138 @@
+name: Build AKD Recovery (viva)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Free Disk Space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib \
+            gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev \
+            libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc \
+            zip zlib1g-dev python3 python3-pip repo aria2
+
+      - name: Setup Build Environment & Sync OrangeFox (fox_12.1)
+        run: |
+          mkdir -p ~/fox_12.1
+          cd ~/fox_12.1
+          git config --global user.name "akd72"
+          git config --global user.email "akd72@users.noreply.github.com"
+          repo init --depth=1 -u https://gitlab.com/OrangeFox/sync.git -b 12.1
+          repo sync -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
+
+      - name: Copy Device Tree & Integrate akdgame + UI Button
+        run: |
+          mkdir -p ~/fox_12.1/device/xiaomi/viva
+          cp -r $GITHUB_WORKSPACE/* ~/fox_12.1/device/xiaomi/viva/ || true
+
+          DEVICE_DIR=~/fox_12.1/device/xiaomi/viva
+
+          # 1. akdgame binary'si varsa ramdisk'e ve device.mk'ye ekle
+          GAME_BIN=$(find "$DEVICE_DIR" -name "akdgame" -type f | head -n 1)
+          if [ -n "$GAME_BIN" ]; then
+            echo "=== akdgame bulundu: $GAME_BIN ==="
+            mkdir -p "$DEVICE_DIR/recovery/root/system/bin"
+            if [ "$GAME_BIN" != "$DEVICE_DIR/recovery/root/system/bin/akdgame" ]; then
+              cp "$GAME_BIN" "$DEVICE_DIR/recovery/root/system/bin/akdgame"
+            fi
+            chmod 0755 "$DEVICE_DIR/recovery/root/system/bin/akdgame"
+
+            # device.mk veya viva.mk dosyasına ekle
+            MK_FILE=$(find "$DEVICE_DIR" -maxdepth 1 \( -name "device.mk" -o -name "viva.mk" \) | head -n 1)
+            if [ -n "$MK_FILE" ] && ! grep -q "akdgame" "$MK_FILE"; then
+              echo "" >> "$MK_FILE"
+              echo "PRODUCT_COPY_FILES += \\" >> "$MK_FILE"
+              echo "    \$(LOCAL_PATH)/recovery/root/system/bin/akdgame:\$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/akdgame" >> "$MK_FILE"
+            fi
+
+            # init.recovery.mt6781.rc içine chmod 0755 ekle
+            RC_FILE=$(find "$DEVICE_DIR" -name "init.recovery*.rc" | head -n 1)
+            if [ -n "$RC_FILE" ] && ! grep -q "akdgame" "$RC_FILE"; then
+              echo "" >> "$RC_FILE"
+              echo "on boot" >> "$RC_FILE"
+              echo "    chmod 0755 /system/bin/akdgame" >> "$RC_FILE"
+            fi
+          else
+            echo "UYARI: Repo içinde 'akdgame' dosyası bulunamadı!"
+          fi
+
+          # 2. OrangeFox XML arayüzüne 'AKD Game' butonunu enjekte et
+          TARGET_XML=$(find ~/fox_12.1/bootable/recovery/gui/theme/portrait_hdpi/pages -name "more.xml" -o -name "fox_extra.xml" 2>/dev/null | head -n 1)
+          if [ -n "$TARGET_XML" ] && ! grep -q "AKD Game" "$TARGET_XML"; then
+            echo "=== XML buton ekleniyor: $TARGET_XML ==="
+            python3 - <<EOF
+          with open("$TARGET_XML", "r") as f:
+              content = f.read()
+
+          button_xml = '''
+          \t\t<button style="main_button_half_height">
+          \t\t\t<placement x="%indent%" y="%row2_y%"/>
+          \t\t\t<text>AKD Game</text>
+          \t\t\t<action function="cmd">/system/bin/akdgame</action>
+          \t\t</button>
+          \t</page>'''
+
+          if "</page>" in content:
+              content = content.replace("</page>", button_xml, 1)
+              with open("$TARGET_XML", "w") as f:
+                  f.write(content)
+          EOF
+          fi
+
+      - name: Compile OrangeFox Recovery
+        run: |
+          cd ~/fox_12.1
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export FOX_BUILD_DEVICE=viva
+          export OF_AB_DEVICE=1
+          export OF_USE_MAGISKBOOT=1
+          export OF_USE_MAGISKBOOT_FOR_ALL_PATCHES=1
+          source build/envsetup.sh
+          lunch twrp_viva-eng || lunch omni_viva-eng
+          mka adbd bootimage
+
+      - name: Package Release Assets
+        run: |
+          mkdir -p ~/release_out
+          OUT_DIR=~/fox_12.1/out/target/product/viva
+          cp "$OUT_DIR/boot.img" ~/release_out/akdrecovery-viva.img
+
+          # İsteğe bağlı zip çıktısı varsa al
+          ZIP_FILE=$(find "$OUT_DIR" -maxdepth 1 -name "OrangeFox*.zip" -o -name "akdrecovery*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            cp "$ZIP_FILE" ~/release_out/akdrecovery-viva.zip
+          fi
+          ls -lh ~/release_out/
+
+      - name: Upload to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: viva-${{ github.run_id }}
+          name: "viva-${{ github.run_id }}"
+          prerelease: true
+          body: |
+            Manifest: 12.1
+            Device: viva
+            Target: boot
+            - Added AKD Game UI button & ramdisk permissions.
+          files: ~/release_out/*
